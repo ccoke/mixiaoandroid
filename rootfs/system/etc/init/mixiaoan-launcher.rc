@@ -1,0 +1,11 @@
+# MiXiaoAn Android launcher setup.
+# Runs once after boot completes to make the MiXiaoAn launcher the default HOME app.
+on property:sys.boot_completed=1
+    start mixiaoan-home-setup
+
+service mixiaoan-home-setup /system/bin/sh /system/etc/mixiaoan/set-home.sh
+    class late_start
+    user root
+    group root
+    oneshot
+    disabled

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+IMAGE="${IMAGE:-ccoke/mixiaoandroid:14}"
+VERSION="${VERSION:-14.0.1}"
+REDROID_BASE_IMAGE="${REDROID_BASE_IMAGE:-redroid/redroid:14.0.0_houdini}"
+
+cd "$ROOT"
+bash "$ROOT/scripts/build-launcher.sh"
+docker build \
+    --build-arg "REDROID_BASE_IMAGE=$REDROID_BASE_IMAGE" \
+    --build-arg "MIXIAOAN_VERSION=$VERSION" \
+    -t "$IMAGE" \
+    "$ROOT"
+echo "Built $IMAGE"

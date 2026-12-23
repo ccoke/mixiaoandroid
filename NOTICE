@@ -1,0 +1,17 @@
+MiXiaoAn Android
+Copyright (c) 2026 MiXiaoAn (ccoke)
+
+This repository is licensed under the MIT License (see LICENSE). The MIT License
+covers the source code, build scripts, launcher APK, and rootfs configuration
+authored in this repository only.
+
+The published container image is built on top of a Redroid Android 14 base image
+and therefore contains or is derived from third-party software, including the
+Android Open Source Project (AOSP), Redroid, and the native bridge components
+present in the selected base image (such as Intel Houdini in the default
+`redroid/redroid:14.0.0_houdini` base). These components are governed by their
+own licenses and terms, not by this repository's MIT License.
+
+See THIRD_PARTY_LICENSES.md for details and important redistribution notes.
+MiXiaoAn is not affiliated with or endorsed by Google, the Android Open Source
+Project, Redroid, Intel, or Docker.

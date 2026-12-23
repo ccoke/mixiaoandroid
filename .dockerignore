@@ -1,0 +1,9 @@
+.git
+.github
+build
+dist/*.idsig
+launcher
+scripts
+README.md
+NOTICE
+THIRD_PARTY_LICENSES.md
