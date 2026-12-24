@@ -1,6 +1,6 @@
 # MiXiaoAn Android（米小安安卓镜像）
 
-基于 [Redroid](https://github.com/remote-android/redroid-doc) Android 14（Houdini 变体）构建的米小安品牌化安卓容器镜像。镜像内置自行开发的轻量桌面 **米小安桌面**（`com.mixiaoan.launcher`），并默认设置为系统的 HOME 应用。项目通过 GitHub Actions 自动构建并同步推送到 Docker Hub：
+基于 [Redroid](https://github.com/remote-android/redroid-doc) Android 14 官方镜像构建、并在构建时注入 Intel Houdini 原生桥的米小安品牌化安卓容器镜像。镜像内置自行开发的轻量桌面 **米小安桌面**（`com.mixiaoan.launcher`），并默认设置为系统的 HOME 应用。项目通过 GitHub Actions 自动构建并同步推送到 Docker Hub：
 
 ```text
 ccoke/mixiaoandroid:14
@@ -10,7 +10,7 @@ ccoke/mixiaoandroid:14
 
 ## 特性
 
-- **Android 14 x86_64 容器**：基于 `redroid/redroid:14.0.0_houdini`，保留 Redroid 容器运行方式与 Houdini 原生桥（ARM 应用兼容）。
+- **Android 14 x86_64 容器**：基于 `redroid/redroid:14.0.0-latest`，构建时注入 Houdini 14 原生桥（ARM 应用兼容），保留 Redroid 容器运行方式。
 - **米小安桌面**：无第三方 UI 库、纯 Android Framework API 实现，包含：
   - 品牌渐变与浅色 / 深色 / 跟随系统三种主题，设置持久化；
   - 应用网格自动发现已安装可启动应用，支持横竖屏自适应与安全区避让；
@@ -19,8 +19,8 @@ ccoke/mixiaoandroid:14
   - 内置 WebView 打开米小安官网，支持返回键处理与加载失败重试；
   - 系统级 `REBOOT` 权限白名单，可直接在容器内重启 Android。
 - **默认 HOME 接管**：首次开机完成后由 init 服务自动将 `com.mixiaoan.launcher` 设为默认桌面。
-- **可复现构建**：固定基础镜像标签、固定 Android 构建工具版本，GitHub Actions 自动推送多标签镜像。
-- **可替换基础镜像**：通过 `REDROID_BASE_IMAGE` 构建参数切换到其他 Redroid 14 基础镜像。
+- **可复现构建**：固定基础镜像标签、Android 构建工具版本与 Houdini 归档校验值，GitHub Actions 自动推送多标签镜像。
+- **可替换基础镜像**：通过 `REDROID_BASE_IMAGE` 构建参数切换到其他 Redroid 14 基础镜像（Houdini 仍会在构建时注入）。
 
 ## 快速开始
 
@@ -96,8 +96,10 @@ adb shell getprop sys.boot_completed
 
 - JDK 17（`javac` 可用）
 - Android SDK：`platforms;android-34`、`build-tools;34.0.0`（可通过 `ANDROID_SDK_ROOT` 指定）
-- Docker（用于构建镜像）
+- Docker BuildKit（Docker 23+ 默认启用）
 - `zip`、`aapt2`、`d8`、`zipalign`、`apksigner`（由 Android build-tools 提供）
+
+> 首次构建镜像时，`Dockerfile` 会从 GitHub 下载固定版本的 Houdini 归档（约 75 MB）并校验 MD5，然后注入最终镜像；构建机需要能够访问 GitHub。
 
 ### 构建 APK
 
@@ -118,7 +120,7 @@ bash scripts/build-image.sh
 # 自定义标签与基础镜像
 IMAGE=ccoke/mixiaoandroid:dev \
 VERSION=14.0.1 \
-REDROID_BASE_IMAGE=redroid/redroid:14.0.0_houdini \
+REDROID_BASE_IMAGE=redroid/redroid:14.0.0-latest \
 bash scripts/build-image.sh
 ```
 
@@ -154,7 +156,8 @@ Fork 本项目后请同步修改工作流中的 `IMAGE_NAME`，并配置自己�
 ```text
 .
 ├── .github/workflows/docker-publish.yml  # GitHub Actions 构建与 Docker Hub 推送
-├── Dockerfile                            # Redroid 基础镜像 + 桌面 APK + 配置
+├── Dockerfile                            # Redroid 基础镜像 + Houdini 注入 + 桌面 APK + 配置
+├── houdini/houdini.rc                    # Houdini 原生桥 init 配置
 ├── launcher/                             # 米小安桌面 Android 源码与资源
 │   ├── AndroidManifest.xml
 │   ├── java/com/mixiaoan/launcher/
@@ -181,8 +184,8 @@ Fork 本项目后请同步修改工作流中的 `IMAGE_NAME`，并配置自己�
 ## 许可与第三方声明
 
 - 本仓库源码、脚本与桌面 APK 采用 **MIT License**（见 [LICENSE](LICENSE)）。
-- 最终镜像包含 Redroid、AOSP 以及默认基础镜像中的 Intel Houdini 等第三方组件，它们受各自许可证与条款约束，**不属于本仓库 MIT 授权范围**。
-- **Houdini 再分发提示**：默认的 `redroid/redroid:14.0.0_houdini` 基础镜像包含 Houdini 二进制组件。公开再分发该镜像或商业使用前，请自行核实 Houdini 的再分发与商业许可条款。无需 Houdini 时可通过 `REDROID_BASE_IMAGE` 切换基础镜像。
+- 最终镜像包含 Redroid、AOSP 以及构建时注入的 Intel Houdini 等第三方组件，它们受各自许可证与条款约束，**不属于本仓库 MIT 授权范围**。
+- **Houdini 再分发提示**：镜像构建时会从公开第三方仓库下载 Houdini 二进制组件并注入镜像。公开再分发该镜像或商业使用前，请自行核实 Houdini 的再分发与商业许可条款。
 - 详细清单与说明见 [NOTICE](NOTICE) 和 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
 ## 路线图

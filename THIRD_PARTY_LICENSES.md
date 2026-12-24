@@ -25,29 +25,35 @@ available primarily under the Apache License 2.0 and other open-source licenses.
 Android is a trademark of Google LLC. This project includes no proprietary
 Google Mobile Services (GMS) or Google Play apps.
 
-### Intel Houdini (default Houdini base image)
+### Intel Houdini (injected at build time)
 
-The default `REDROID_BASE_IMAGE` is `redroid/redroid:14.0.0_houdini`, which ships
-the Houdini native bridge (`libhoudini.so` and related binaries) for ARM
-translation on x86_64. Houdini is a third-party binary component included in
-that base image; it is not authored or licensed by this repository.
+The default `REDROID_BASE_IMAGE` is `redroid/redroid:14.0.0-latest`. Houdini is
+not present in that public base image; the `Dockerfile` downloads and overlays it
+at build time in the `houdini-tools` stage so the source repository itself does
+not carry binary files. The build uses the same pinned upstream archives as
+[ayasa520/redroid-script](https://github.com/ayasa520/redroid-script) (MIT):
+
+- `vendor_intel_proprietary_houdini` commit `0c149b1e14d7bfd4b2af261afc6f2e80517dbd98`
+  — `libhoudini.so`, `houdini`/`houdini64`, ARM libraries, `binfmt_misc` helpers;
+- `redroid_libhoudini_hack` commit `a2194c5e294cbbfdfe87e51eb9eddb4c3621d8c3`
+  (Android 14 files) — `init.rc` hooks and linker-config patches;
+- `houdini/houdini.rc` in this repository — adapted from `redroid-script`.
+
+Houdini is a third-party proprietary binary component; it is not authored or
+licensed by this repository.
 
 **Important:** Houdini's redistribution and commercial-use terms are separate
 from this repository's MIT License. Before publicly redistributing images based
-on the Houdini variant, or using them commercially, verify the applicable terms
-directly with the rights holder (or your own legal counsel). Do not assume that
-this repository's open-source license grants rights to Houdini.
-
-If you do not need Houdini, or your redistribution terms require a different
-base, override the base image at build time:
-
-```bash
-REDROID_BASE_IMAGE=redroid/redroid:14.0.0-latest bash scripts/build-image.sh
-```
+on this build, or using them commercially, verify the applicable terms directly
+with the rights holder (or your own legal counsel). Do not assume that this
+repository's open-source license grants rights to Houdini. If your use case
+cannot redistribute Houdini, fork the project and remove the `houdini-tools`
+stage and matching `COPY --from=houdini-tools` line, then adjust the Redroid
+instance properties accordingly.
 
 The MiXiaoAn launcher itself does not depend on Houdini. However, MiXiaoAn
 Workstation configures Redroid instances with Houdini native-bridge properties
-by default; adjust those instance arguments if you use a non-Houdini base.
+by default; adjust those instance arguments if you build a non-Houdini image.
 
 ### BusyBox (build-time only)
 

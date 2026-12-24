@@ -1,6 +1,6 @@
 IMAGE ?= ccoke/mixiaoandroid:14
 VERSION ?= 14.0.1
-REDROID_BASE_IMAGE ?= redroid/redroid:14.0.0_houdini
+REDROID_BASE_IMAGE ?= redroid/redroid:14.0.0-latest
 
 .PHONY: apk image clean
 
