@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE="${IMAGE:-ccoke/mixiaoandroid:14}"
+IMAGE="${IMAGE:-ccoke/mixiaoandroid:latest}"
 VERSION="${VERSION:-14.0.1}"
 REDROID_BASE_IMAGE="${REDROID_BASE_IMAGE:-redroid/redroid:14.0.0-latest}"
 

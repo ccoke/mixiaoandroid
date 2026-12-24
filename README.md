@@ -3,7 +3,7 @@
 基于 [Redroid](https://github.com/remote-android/redroid-doc) Android 14 官方镜像构建、并在构建时注入 Intel Houdini 原生桥的米小安品牌化安卓容器镜像。镜像内置自行开发的轻量桌面 **米小安桌面**（`com.mixiaoan.launcher`），并默认设置为系统的 HOME 应用。项目通过 GitHub Actions 自动构建并同步推送到 Docker Hub：
 
 ```text
-ccoke/mixiaoandroid:14
+ccoke/mixiaoandroid:latest
 ```
 
 米小安工作站（MiXiaoAn Workstation）在创建实例时从 Docker Hub 拉取最新官方镜像并按 digest 固定；已有实例由用户决定是否升级，形成“开源构建 -> 自动发布 -> 工作站拉取更新”的完整闭环。
@@ -38,7 +38,7 @@ docker run -d \
   --privileged \
   -p 5555:5555 \
   -v /path/to/mixiaoandroid-data:/data \
-  ccoke/mixiaoandroid:14 \
+  ccoke/mixiaoandroid:latest \
   androidboot.redroid_width=1280 \
   androidboot.redroid_height=720 \
   androidboot.redroid_dpi=240 \
@@ -79,13 +79,13 @@ adb shell getprop sys.boot_completed
 | `beta` | `main` 分支构建的测试标签 |
 | `sha-<commit>` | 指定提交的不可变构建 |
 
-推荐工作站或生产环境使用 `ccoke/mixiaoandroid:14`，由 Worker 在拉取后解析并固定为 `ccoke/mixiaoandroid@sha256:...`，避免已创建实例被后续发布意外改变。
+推荐工作站或生产环境使用 `ccoke/mixiaoandroid:latest`，由 Worker 在拉取后解析并固定为 `ccoke/mixiaoandroid@sha256:...`，避免已创建实例被后续发布意外改变。
 
 ## 与米小安工作站的闭环
 
-米小安工作站的默认实例镜像为 `ccoke/mixiaoandroid:14`（可通过 `MIXIAOAN_WORKER_INSTANCE_IMAGE` 覆盖）：
+米小安工作站的默认实例镜像为 `ccoke/mixiaoandroid:latest`（可通过 `MIXIAOAN_WORKER_INSTANCE_IMAGE` 覆盖）：
 
-1. **新建实例**：Worker 每次创建或克隆实例时尝试从 Docker Hub 拉取最新 `ccoke/mixiaoandroid:14`；成功后将解析出的 `repo@sha256:...` digest 写入容器和实例 `docker-compose.yml`。
+1. **新建实例**：Worker 每次创建或克隆实例时尝试从 Docker Hub 拉取最新 `ccoke/mixiaoandroid:latest`；成功后将解析出的 `repo@sha256:...` digest 写入容器和实例 `docker-compose.yml`。
 2. **离线回退**：Docker Hub 不可用时，若本地已有该镜像则继续使用本地副本；本地也不存在时返回明确错误。
 3. **已有实例**：已创建实例保持创建时的镜像 digest，不会自动变化。用户可在工作站“设备操作 -> 升级系统镜像”中手动触发升级：先停止实例，Worker 拉取最新镜像并重建容器，`/data` 数据完整保留。
 4. **旧实例迁移**：旧版本创建的 Redroid Houdini 实例也可通过“升级系统镜像”切换到最新的 `ccoke/mixiaoandroid` 官方镜像。
@@ -114,7 +114,7 @@ bash scripts/build-launcher.sh
 ### 构建镜像
 
 ```bash
-# 默认构建 ccoke/mixiaoandroid:14
+# 默认构建 ccoke/mixiaoandroid:latest
 bash scripts/build-image.sh
 
 # 自定义标签与基础镜像

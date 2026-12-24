@@ -1,4 +1,4 @@
-IMAGE ?= ccoke/mixiaoandroid:14
+IMAGE ?= ccoke/mixiaoandroid:latest
 VERSION ?= 14.0.1
 REDROID_BASE_IMAGE ?= redroid/redroid:14.0.0-latest
 
