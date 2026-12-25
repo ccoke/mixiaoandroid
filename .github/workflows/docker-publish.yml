@@ -145,14 +145,15 @@ jobs:
 
       - name: Read local image config digest
         id: local
+        env:
+          BUILD_METADATA: ${{ steps.image.outputs.metadata }}
         run: |
           set -euo pipefail
-          image_id="$(docker image inspect mixiaoandroid:ci --format '{{.Id}}')"
-          if [[ ! "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
-            echo "::error::Unexpected local Docker image ID: $image_id"
+          if ! config_digest="$(jq -er '."containerimage.config.digest" | strings | select(test("^sha256:[a-f0-9]{64}$"))' <<< "$BUILD_METADATA")"; then
+            echo "::error::Buildx metadata is missing a valid image config digest"
             exit 1
           fi
-          echo "config_digest=${image_id}" >> "$GITHUB_OUTPUT"
+          echo "config_digest=${config_digest}" >> "$GITHUB_OUTPUT"
 
       - name: Check publish channels
         id: channels
@@ -220,7 +221,7 @@ jobs:
           fi
           remote_config="$(docker buildx imagetools inspect "${full_repository}@${digest}" --raw | jq -er '.config.digest')"
           if [[ "$remote_config" != "$CONFIG_DIGEST" ]]; then
-            echo "::error::Docker Hub returned a different image config digest"
+            echo "::error::Docker Hub image config digest mismatch: expected ${CONFIG_DIGEST}, got ${remote_config}"
             exit 1
           fi
           jq -n \
@@ -267,7 +268,7 @@ jobs:
           fi
           remote_config="$(docker buildx imagetools inspect "${full_repository}@${digest}" --raw | jq -er '.config.digest')"
           if [[ "$remote_config" != "$CONFIG_DIGEST" ]]; then
-            echo "::error::TCR returned a different image config digest"
+            echo "::error::TCR image config digest mismatch: expected ${CONFIG_DIGEST}, got ${remote_config}"
             exit 1
           fi
           jq -n \
@@ -342,15 +343,15 @@ jobs:
           {
             echo "### Android image catalog candidate"
             echo ""
-            echo "- Release: \\`${RELEASE_ID}\\` (\\`${CHANNEL}\\`)"
-            echo "- Candidate: \\`dist/android-image-candidate.json\\`"
+            printf -- '- Release: `%s` (`%s`)\n' "$RELEASE_ID" "$CHANNEL"
+            echo '- Candidate: `dist/android-image-candidate.json`'
             echo "- Successful sources: $(jq '.release.sources | map(.sourceId) | join(", ")' dist/android-image-candidate.json)"
             echo ""
             echo "Merge into the public catalog with:"
             echo ""
-            echo "\\`\\`\\`bash"
+            echo '```bash'
             echo "mixiaoan-android-image-catalog merge --catalog /app/data/releases/android-images/catalog.json --candidate android-image-candidate.json"
-            echo "\\`\\`\\`"
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload catalog candidate
