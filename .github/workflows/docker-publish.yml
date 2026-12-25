@@ -145,15 +145,16 @@ jobs:
 
       - name: Read local image config digest
         id: local
-        env:
-          BUILD_METADATA: ${{ steps.image.outputs.metadata }}
         run: |
           set -euo pipefail
-          if ! config_digest="$(jq -er '."containerimage.config.digest" | strings | select(test("^sha256:[a-f0-9]{64}$"))' <<< "$BUILD_METADATA")"; then
-            echo "::error::Buildx metadata is missing a valid image config digest"
+          # The inspect ID can identify the manifest with the containerd image store.
+          config_path="$(docker image save mixiaoandroid:ci | tar -xOf - manifest.json |
+            jq -er 'if length == 1 then .[0].Config | strings else empty end')"
+          if [[ ! "$config_path" =~ ^(blobs/sha256/)?([a-f0-9]{64})(\.json)?$ ]]; then
+            echo "::error::Docker image export has an unexpected config path: $config_path"
             exit 1
           fi
-          echo "config_digest=${config_digest}" >> "$GITHUB_OUTPUT"
+          echo "config_digest=sha256:${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
 
       - name: Check publish channels
         id: channels
