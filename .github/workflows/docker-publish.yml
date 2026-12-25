@@ -18,6 +18,14 @@ concurrency:
 env:
   IMAGE_NAME: ccoke/mixiaoandroid
   REDROID_BASE_IMAGE: redroid/redroid:14.0.0-latest
+  ANDROID_MAJOR: "14"
+  # Tencent TCR distribution is configured through repository variables/secrets:
+  #   vars.TCR_REGISTRY   e.g. ccr.ccs.tencentyun.com (no scheme)
+  #   vars.TCR_NAMESPACE  e.g. ccoke
+  #   secrets.TCR_USERNAME / secrets.TCR_PASSWORD
+  # Docker Hub uses secrets.DOCKERHUB_USERNAME / secrets.DOCKERHUB_TOKEN.
+  # GHCR is intentionally not enabled until a public, anonymously pullable GitHub
+  # image channel has been confirmed.
 
 jobs:
   build:
@@ -51,52 +59,304 @@ jobs:
           ANDROID_PLATFORM_VERSION: "34"
         run: bash scripts/build-launcher.sh
 
+      - name: Compute release metadata
+        id: meta
+        run: |
+          set -euo pipefail
+          short_sha="$(printf '%s' "$GITHUB_SHA" | cut -c1-12)"
+          published_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          version=""
+          channel="beta"
+          release_id=""
+          tags=""
+          digest_tag=""
+          publish="false"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+              echo "::error::Release tag version is not semver: $version"
+              exit 1
+            fi
+            major_minor="${version%.*}"
+            major="${version%%.*}"
+            if [[ "$version" == *-* ]]; then
+              channel="beta"
+              release_id="android-${ANDROID_MAJOR}-${version}"
+              tags="${version} ${major_minor} ${major} sha-${short_sha}"
+              digest_tag="${version}"
+            else
+              channel="stable"
+              release_id="android-${ANDROID_MAJOR}-${version}"
+              # `latest` and `${ANDROID_MAJOR}` keep the historical tags used by
+              # existing workstations, but only stable v-tag builds update them.
+              tags="latest ${ANDROID_MAJOR} ${version} ${major_minor} ${major} sha-${short_sha}"
+              digest_tag="${version}"
+            fi
+            publish="true"
+          elif [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            # main builds are the test channel and must never overwrite stable
+            # recommendations or the `latest` / Android-major tags.
+            version="main-${short_sha}"
+            channel="beta"
+            release_id="android-${ANDROID_MAJOR}-main-${short_sha}"
+            tags="beta main ${version} sha-${short_sha}"
+            digest_tag="${version}"
+            publish="true"
+          fi
+          case "$channel" in
+            stable) description="MiXiaoAn Android ${ANDROID_MAJOR} ${version}" ;;
+            *) description="MiXiaoAn Android ${ANDROID_MAJOR} test build ${version}" ;;
+          esac
+          {
+            echo "short_sha=${short_sha}"
+            echo "version=${version}"
+            echo "channel=${channel}"
+            echo "release_id=${release_id}"
+            echo "published_at=${published_at}"
+            echo "tags=${tags}"
+            echo "digest_tag=${digest_tag}"
+            echo "publish=${publish}"
+            echo "description=${description}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Check Docker Hub credentials
-        id: dockerhub
-        env:
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: |
-          if [ -n "$DOCKERHUB_TOKEN" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Log in to Docker Hub
-        if: github.event_name != 'pull_request' && steps.dockerhub.outputs.enabled == 'true'
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME || 'ccoke' }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Docker metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.IMAGE_NAME }}
-          tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=14,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/main' }}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            type=sha,prefix=sha-
-
-      - name: Build and push
+      - name: Build image once
+        id: image
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
-          push: ${{ github.event_name != 'pull_request' && steps.dockerhub.outputs.enabled == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          push: false
+          load: true
+          tags: mixiaoandroid:ci
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
           build-args: |
             REDROID_BASE_IMAGE=${{ env.REDROID_BASE_IMAGE }}
             MIXIAOAN_VERSION=${{ steps.version.outputs.value }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Read local image config digest
+        id: local
+        run: |
+          set -euo pipefail
+          image_id="$(docker image inspect mixiaoandroid:ci --format '{{.Id}}')"
+          if [[ ! "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Unexpected local Docker image ID: $image_id"
+            exit 1
+          fi
+          echo "config_digest=${image_id}" >> "$GITHUB_OUTPUT"
+
+      - name: Check publish channels
+        id: channels
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          TCR_REGISTRY: ${{ vars.TCR_REGISTRY }}
+          TCR_NAMESPACE: ${{ vars.TCR_NAMESPACE }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          dockerhub_username="${DOCKERHUB_USERNAME:-ccoke}"
+          dockerhub_enabled="false"
+          if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
+            dockerhub_enabled="true"
+          else
+            echo "::warning::Docker Hub credentials are not configured; skipping Docker Hub publish"
+          fi
+          tcr_enabled="false"
+          if [[ -n "${TCR_REGISTRY:-}" && -n "${TCR_NAMESPACE:-}" && -n "${TCR_USERNAME:-}" && -n "${TCR_PASSWORD:-}" ]]; then
+            if [[ "${TCR_REGISTRY}" == *"://"* ]]; then
+              echo "::error::vars.TCR_REGISTRY must be a registry host without scheme"
+              exit 1
+            fi
+            tcr_enabled="true"
+          else
+            echo "::warning::Tencent TCR variables/secrets are not fully configured; skipping TCR publish"
+          fi
+          {
+            echo "dockerhub_enabled=${dockerhub_enabled}"
+            echo "dockerhub_username=${dockerhub_username}"
+            echo "tcr_enabled=${tcr_enabled}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Docker Hub
+        if: github.event_name == 'push' && steps.meta.outputs.publish == 'true' && steps.channels.outputs.dockerhub_enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ steps.channels.outputs.dockerhub_username }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push Docker Hub tags and read back digest
+        if: github.event_name == 'push' && steps.meta.outputs.publish == 'true' && steps.channels.outputs.dockerhub_enabled == 'true'
+        id: dockerhub
+        continue-on-error: true
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST_TAG: ${{ steps.meta.outputs.digest_tag }}
+          CONFIG_DIGEST: ${{ steps.local.outputs.config_digest }}
+        run: |
+          set -euo pipefail
+          repository="${IMAGE_NAME}"
+          full_repository="docker.io/${repository}"
+          mkdir -p dist/publish
+          for tag in $TAGS; do
+            docker tag mixiaoandroid:ci "${full_repository}:${tag}"
+            docker push "${full_repository}:${tag}"
+          done
+          digest="$(docker buildx imagetools inspect "${full_repository}:${DIGEST_TAG}" --format '{{json .Manifest}}' |
+            jq -er 'if .manifests then first(.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")).digest else .digest end')"
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::Docker Hub returned an invalid digest: $digest"
+            exit 1
+          fi
+          remote_config="$(docker buildx imagetools inspect "${full_repository}@${digest}" --raw | jq -er '.config.digest')"
+          if [[ "$remote_config" != "$CONFIG_DIGEST" ]]; then
+            echo "::error::Docker Hub returned a different image config digest"
+            exit 1
+          fi
+          jq -n \
+            --arg sourceId "dockerhub" \
+            --arg name "Docker Hub" \
+            --arg repository "${full_repository}" \
+            --arg reference "${full_repository}@${digest}" \
+            --arg digest "${digest}" \
+            --argjson priority 10 \
+            '{sourceId: $sourceId, name: $name, repository: $repository, reference: $reference, digest: $digest, priority: $priority, enabled: true}' \
+            > dist/publish/dockerhub.json
+
+      - name: Log in to Tencent TCR
+        if: github.event_name == 'push' && steps.meta.outputs.publish == 'true' && steps.channels.outputs.tcr_enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.TCR_REGISTRY }}
+          username: ${{ secrets.TCR_USERNAME }}
+          password: ${{ secrets.TCR_PASSWORD }}
+
+      - name: Push Tencent TCR tags and read back digest
+        if: github.event_name == 'push' && steps.meta.outputs.publish == 'true' && steps.channels.outputs.tcr_enabled == 'true'
+        id: tcr
+        continue-on-error: true
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST_TAG: ${{ steps.meta.outputs.digest_tag }}
+          CONFIG_DIGEST: ${{ steps.local.outputs.config_digest }}
+          TCR_REGISTRY: ${{ vars.TCR_REGISTRY }}
+          TCR_NAMESPACE: ${{ vars.TCR_NAMESPACE }}
+        run: |
+          set -euo pipefail
+          full_repository="${TCR_REGISTRY}/${TCR_NAMESPACE}/mixiaoandroid"
+          mkdir -p dist/publish
+          for tag in $TAGS; do
+            docker tag mixiaoandroid:ci "${full_repository}:${tag}"
+            docker push "${full_repository}:${tag}"
+          done
+          digest="$(docker buildx imagetools inspect "${full_repository}:${DIGEST_TAG}" --format '{{json .Manifest}}' |
+            jq -er 'if .manifests then first(.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")).digest else .digest end')"
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "::error::TCR returned an invalid digest: $digest"
+            exit 1
+          fi
+          remote_config="$(docker buildx imagetools inspect "${full_repository}@${digest}" --raw | jq -er '.config.digest')"
+          if [[ "$remote_config" != "$CONFIG_DIGEST" ]]; then
+            echo "::error::TCR returned a different image config digest"
+            exit 1
+          fi
+          jq -n \
+            --arg sourceId "tcr" \
+            --arg name "Tencent TCR" \
+            --arg repository "${full_repository}" \
+            --arg reference "${full_repository}@${digest}" \
+            --arg digest "${digest}" \
+            --argjson priority 20 \
+            '{sourceId: $sourceId, name: $name, repository: $repository, reference: $reference, digest: $digest, priority: $priority, enabled: true}' \
+            > dist/publish/tcr.json
+
+      - name: Write versioned catalog candidate
+        if: github.event_name == 'push' && steps.meta.outputs.publish == 'true'
+        id: candidate
+        env:
+          CHANNEL: ${{ steps.meta.outputs.channel }}
+          RELEASE_ID: ${{ steps.meta.outputs.release_id }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          PUBLISHED_AT: ${{ steps.meta.outputs.published_at }}
+          DESCRIPTION: ${{ steps.meta.outputs.description }}
+          CONFIG_DIGEST: ${{ steps.local.outputs.config_digest }}
+          DOCKERHUB_ENABLED: ${{ steps.channels.outputs.dockerhub_enabled }}
+          TCR_ENABLED: ${{ steps.channels.outputs.tcr_enabled }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist/publish/*.json)
+          if [[ ${#files[@]} -eq 0 ]]; then
+            if [[ "${DOCKERHUB_ENABLED}" == "true" || "${TCR_ENABLED}" == "true" ]]; then
+              echo "::error::All configured image registries failed; keeping the existing public catalog unchanged"
+              exit 1
+            fi
+            echo "::warning::No registry credentials configured; skipping catalog candidate generation"
+            exit 0
+          fi
+          sources_json="$(jq -s 'sort_by(.priority)' "${files[@]}")"
+          if [[ "${DOCKERHUB_ENABLED}" == "true" && ! -f dist/publish/dockerhub.json ]]; then
+            echo "::warning::Docker Hub publish failed; candidate lists only the successful sources"
+          fi
+          if [[ "${TCR_ENABLED}" == "true" && ! -f dist/publish/tcr.json ]]; then
+            echo "::warning::Tencent TCR publish failed; candidate lists only the successful sources"
+          fi
+          jq -n \
+            --argjson schemaVersion 1 \
+            --arg generatedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg releaseId "${RELEASE_ID}" \
+            --arg version "${VERSION}" \
+            --argjson androidMajor "${ANDROID_MAJOR}" \
+            --arg channel "${CHANNEL}" \
+            --arg description "${DESCRIPTION}" \
+            --arg publishedAt "${PUBLISHED_AT}" \
+            --arg expectedConfigDigest "${CONFIG_DIGEST}" \
+            --argjson sources "${sources_json}" \
+            '{
+              schemaVersion: $schemaVersion,
+              generatedAt: $generatedAt,
+              release: {
+                releaseId: $releaseId,
+                product: "mixiaoandroid",
+                version: $version,
+                androidMajor: $androidMajor,
+                platform: "linux/amd64",
+                channel: $channel,
+                description: $description,
+                publishedAt: $publishedAt,
+                expectedConfigDigest: $expectedConfigDigest,
+                sources: $sources
+              }
+            }' > dist/android-image-candidate.json
+          test -s dist/android-image-candidate.json
+          {
+            echo "### Android image catalog candidate"
+            echo ""
+            echo "- Release: \\`${RELEASE_ID}\\` (\\`${CHANNEL}\\`)"
+            echo "- Candidate: \\`dist/android-image-candidate.json\\`"
+            echo "- Successful sources: $(jq '.release.sources | map(.sourceId) | join(", ")' dist/android-image-candidate.json)"
+            echo ""
+            echo "Merge into the public catalog with:"
+            echo ""
+            echo "\\`\\`\\`bash"
+            echo "mixiaoan-android-image-catalog merge --catalog /app/data/releases/android-images/catalog.json --candidate android-image-candidate.json"
+            echo "\\`\\`\\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload catalog candidate
+        if: github.event_name == 'push' && steps.meta.outputs.publish == 'true' && hashFiles('dist/android-image-candidate.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-image-candidate-${{ steps.meta.outputs.release_id }}
+          path: dist/android-image-candidate.json
+          retention-days: 90
